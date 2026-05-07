@@ -1,0 +1,81 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Rules</title>
+    <link rel="stylesheet" href="/style.css">
+    <style>
+      .rules { max-width:900px; margin:20px auto; }
+      .rule-line { display:flex; align-items:flex-start; gap:12px; padding:6px 0; }
+      .rule-num { width:36px; text-align:right; color:#666; }
+      .rule-text { flex:1; text-align: left;}
+      .subpoint { margin-left:48px; color:#dd9e9e; }
+      .btn-small { padding:6px 8px; font-size:13px; }
+  .contest-btn { height: 30px; }
+      .add-btn { margin-top:18px; }
+    </style>
+  </head>
+  <body>
+    <div class="container rules">
+      <h1>Rules</h1>
+      <div id="rulesList">Loading rules...</div>
+      <div style="text-align:right; margin-top:18px;">
+        <button id="addBtn" class="btn add-btn">Add</button>
+        <p><a class="btn" href="/2.2.html">Return</a></p>
+
+      </div>
+      
+    </div>
+
+    <script>
+      async function loadRules(){
+        try{
+          const res = await fetch('/rules.csv');
+          if (!res.ok) throw new Error('rules.csv not found');
+          const txt = await res.text();
+          renderRules(txt);
+        }catch(e){
+          document.getElementById('rulesList').textContent = 'Failed to load rules: ' + e.message;
+        }
+      }
+
+      function renderRules(csvText){
+        const container = document.getElementById('rulesList');
+        container.innerHTML = '';
+        const lines = csvText.split(/\r?\n/).map(l=>l.trim()).filter(l=>l.length>0);
+        let num = 0;
+        lines.forEach(line => {
+          if (line.startsWith('-')) {
+            // subpoint of last numbered
+            const text = line.replace(/^[-\s]+/, '');
+            const div = document.createElement('div');
+            div.className = 'rule-line subpoint';
+            const spacer = document.createElement('div'); spacer.className = 'rule-num'; spacer.textContent = '';
+            const t = document.createElement('div'); t.className = 'rule-text'; t.textContent = text;
+            const btn = document.createElement('button'); btn.className = 'btn btn-small contest-btn'; btn.textContent = 'Contest';
+            btn.addEventListener('click', ()=> window.open('', '_blank', 'width=600,height=400'));
+            div.appendChild(spacer); div.appendChild(t); div.appendChild(btn);
+            container.appendChild(div);
+          } else {
+            num += 1;
+            const text = line.replace(/^\d+\.?\s*/, '');
+            const div = document.createElement('div');
+            div.className = 'rule-line';
+            const numEl = document.createElement('div'); numEl.className = 'rule-num'; numEl.textContent = num + '.';
+            const t = document.createElement('div'); t.className = 'rule-text'; t.textContent = text;
+            const btn = document.createElement('button'); btn.className = 'btn btn-small contest-btn'; btn.textContent = 'Contest';
+            btn.addEventListener('click', ()=> window.open('', '_blank', 'width=600,height=400'));
+            div.appendChild(numEl); div.appendChild(t); div.appendChild(btn);
+            container.appendChild(div);
+          }
+        });
+      }
+
+      document.getElementById('addBtn').addEventListener('click', ()=> window.open('', '_blank', 'width=600,height=400'));
+
+      // initial load
+      loadRules();
+    </script>
+  </body>
+</html>

@@ -1,0 +1,49 @@
+<!doctype html>
+<html>
+	<head>
+		<meta charset="utf-8" />
+		<title>Groups (saved view)</title>
+		<link rel="stylesheet" href="/style.css">
+		<style>
+			.container { max-width: 1100px; margin: 24px auto; }
+			.status { color: #666; margin-bottom: 12px; }
+		</style>
+	</head>
+	<body>
+		<div class="container">
+			<h1>Saved Groups</h1>
+			<div id="status" class="status">Loading saved sheet...</div>
+			<div id="savedHtml">(no saved sheet)</div>
+		</div> 
+
+		<script> 
+			async function loadSaved(){
+				try{
+					const r = await fetch('/1.6_saved.html');
+					if (!r.ok) { document.getElementById('status').textContent = 'No saved sheet'; return; }
+					const html = await r.text();
+					document.getElementById('savedHtml').innerHTML = html;
+					document.getElementById('status').textContent = 'Last loaded: ' + new Date().toLocaleString();
+				}catch(e){
+					document.getElementById('status').textContent = 'Failed to load saved sheet';
+				}
+			}
+
+			// initial load
+			loadSaved();
+
+			// subscribe to SSE updates so we reload only when 1.5 saves
+			if (!!window.EventSource) {
+				const es = new EventSource('/groups/updates');
+				es.addEventListener('saved', function(ev){
+					// when server notifies a saved event, reload the saved sheet
+					loadSaved();
+				});
+				es.onerror = function(){
+					// optionally show connection lost
+					console.warn('SSE connection error');
+				};
+			}
+		</script>
+	</body>
+</html>

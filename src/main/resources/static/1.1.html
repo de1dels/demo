@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Create Account</title>
+    <link rel="stylesheet" href="/style.css">
+    <style>
+      form { max-width:480px; margin:0 auto; text-align:left }
+      label { display:block; margin-top:12px }
+      input[type=text], input[type=password] { width:100%; padding:8px; border-radius:6px; background:#111; color:#fff; border:1px solid #333 }
+      .muted { color:#aaa; font-size:13px }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>Create a fake account</h1>
+      <p>Account name is preset to <strong>Ms. Sherman</strong> and username is <strong>12345678910haleyzhang@gmail.com</strong>. A confirmation email will be sent automatically when this page loads.</p>
+      <form id="acctForm">
+        <label>Account name
+          <input id="acct" type="text" value="Ms. Sherman" readonly />
+        </label>
+        <label>Password
+          <input id="pwd" type="password" required />
+        </label>
+        <label>Confirm Password
+          <input id="pwd2" type="password" required />
+        </label>
+        <input id="email" type="hidden" value="12345678910haleyzhang@gmail.com" />
+        <div style="margin-top:12px">
+          <button class="btn" id="create">Create</button>
+          <a class="btn secondary" href="/index.html">Cancel</a>
+        </div>
+        <div id="msg" style="margin-top:10px" class="muted"></div>
+      </form>
+    </div>
+
+    <script>
+      document.getElementById('acctForm').addEventListener('submit', async function(e){
+        e.preventDefault();
+        const acct = document.getElementById('acct').value.trim();
+        const pwd = document.getElementById('pwd').value;
+        const pwd2 = document.getElementById('pwd2').value;
+        const msg = document.getElementById('msg');
+        if (!acct) { msg.textContent = 'Account required'; return; }
+        if (pwd !== pwd2) { msg.textContent = 'Passwords do not match'; return; }
+        try {
+          const email = document.getElementById('email').value;
+          const res = await fetch('/accounts/create', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ account: acct, password: pwd, email: email }) });
+          const j = await res.json();
+          if (j && j.ok) {
+            msg.textContent = 'Saved to accounts.csv';
+            document.getElementById('acctForm').reset();
+          } else {
+            msg.textContent = 'Error: ' + (j && j.message || 'unknown');
+          }
+        } catch (err) {
+          msg.textContent = 'Network error';
+          console.error(err);
+        }
+      });
+
+    // Send a confirmation email (simulated) automatically when the page loads
+    window.addEventListener('DOMContentLoaded', async function(){
+      const email = document.getElementById('email').value;
+      const link = location.href;
+      try {
+        await fetch('/accounts/sendConfirmation', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ email: email, link: link }) });
+        const msg = document.getElementById('msg');
+        if (msg) msg.textContent = 'Confirmation email sent to ' + email;
+      } catch (e) {
+        console.error('confirmation send failed', e);
+      }
+    });
+    </script>
+  </body>
+</html>

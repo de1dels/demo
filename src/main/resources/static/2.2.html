@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Saved Groups (with status)</title>
+    <link rel="stylesheet" href="/style.css">
+    <style>
+      .groups { display:grid; grid-template-columns: repeat(6, 1fr); gap:12px; }
+      .group { background:rgba(255, 255, 255, 0); padding:12px; border-radius:8px; min-height:120px; }
+      .group h3 { margin:0 0 8px 0; font-size:16px }
+      .student { padding:4px 0; }
+  .student img { width:28px; height:28px; vertical-align:middle; border-radius:4px; }
+      .student[title] { cursor: help; }
+      /* tooltip popup */
+      .tooltip-popup {
+        position: fixed;
+        background: rgba(0,0,0,0.85);
+        color: #fff7f7;
+        padding: 8px 10px;
+        border-radius: 6px;
+        font-size: 13px;
+        white-space: pre-line;
+        max-width: 320px;
+        z-index: 9999;
+        pointer-events: none;
+        box-shadow: 0 4px 14px rgba(0,0,0,0.4);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>Saved Groups (with status)</h1>
+      <p>This view shows the saved groups and, on hover, each student's alive state and kill count.</p>
+      <div class="controls" style="margin-bottom:12px;">
+        <button id="reloadBtn" class="btn">Reload groups</button>
+        <label style="margin-left:12px"><input type="checkbox" id="autoRefreshChk"> Auto-refresh</label>
+        <span id="status" style="margin-left:12px;color:#666"></span>
+      </div>
+      <div id="groups" class="groups"></div>
+      <p><a class="btn" href="/2.3.html">Rules</a></p>
+
+    </div>
+
+    <script>
+      async function loadSavedGroups(){
+        try {
+          const res = await fetch('/groups/list?shuffle=false');
+          if (!res.ok) throw new Error('no groups');
+          const groups = await res.json();
+          renderGroups(groups);
+          return;
+        } catch (err) {
+          console.warn('Could not load /groups/list, falling back to 1.6.html', err);
+        }
+
+        // fallback: try to fetch the saved static HTML and embed it
+        try {
+          const r = await fetch('/1.6.html');
+          if (r.ok) {
+            const html = await r.text();
+            const container = document.getElementById('groups');
+            container.innerHTML = html;
+            return;
+          }
+        } catch (e) {
+          console.error('fallback failed', e);
+        }
+
+        document.getElementById('groups').textContent = 'No saved groups available.';
+      }
+
+      function formatStudentLine(s){
+        if (!s) return '';
+        if (typeof s === 'string') return s;
+          const last = s.lastName || s.last || '';
+          const first = s.firstName || s.first || '';
+          const alive = (typeof s.alive !== 'undefined') ? s.alive : '';
+          const kills = (typeof s.kills !== 'undefined') ? s.kills : '';
+          const name = (last && first) ? (last + ', ' + first) : (last || first || (s.display || ''));
+          // Tooltip: put the student's name on the first line, then alive/kills below
+          const tooltip = name + '\n' + 'Alive: ' + alive + '\n' + 'Kills: ' + kills;
+          return { text: name, title: tooltip };
+      }
+
+      function renderGroups(groups){
+        const container = document.getElementById('groups');
+        container.innerHTML = '';
+        for (let i=0;i<groups.length;i++){
+          const g = groups[i];
+          const div = document.createElement('div');
+          div.className = 'group';
+          const h = document.createElement('h3');
+          h.style.color = g.color || 'inherit';
+          h.textContent = g.name || ('Group ' + (g.id || (i+1)));
+          div.appendChild(h);
+          const list = document.createElement('div');
+          (g.students || []).forEach(s => {
+            const p = document.createElement('div');
+            p.className = 'student';
+            const info = formatStudentLine(s);
+            // render spoon image using group's color
+            const rawColor = g.color || 'default';
+            const colorKey = String(rawColor).replace(/[^a-z0-9_-]/gi, '_').toLowerCase() || 'default';
+            const img = document.createElement('img');
+            img.src = '/img/spoon_' + colorKey + '.png';
+            img.alt = info.text || 'student';
+            p.appendChild(img);
+            // keep the name accessible in alt/title but not shown inline
+            if (info.title) p.setAttribute('data-tooltip', info.title);
+            list.appendChild(p);
+          });
+          div.appendChild(list);
+          container.appendChild(div);
+        }
+      }
+
+      loadSavedGroups();
+
+      // wire reload and auto-refresh controls so this page stays in sync with /groups/list (same as 1.6)
+      (function(){
+        const reloadBtn = document.getElementById('reloadBtn');
+        const autoChk = document.getElementById('autoRefreshChk');
+        const status = document.getElementById('status');
+        let intervalId = null;
+
+        function setStatus(text){ if (status) status.textContent = text; }
+
+        reloadBtn.addEventListener('click', function(){ setStatus('Loading...'); loadSavedGroups().then(()=> setStatus('Last updated: ' + new Date().toLocaleTimeString())).catch(()=> setStatus('Failed to load')); });
+
+        autoChk.addEventListener('change', function(){
+          if (intervalId) { clearInterval(intervalId); intervalId = null; }
+          if (autoChk.checked) {
+            // poll every 5 seconds
+            intervalId = setInterval(() => { loadSavedGroups(); }, 5000);
+            setStatus('Auto-refresh on');
+          } else {
+            setStatus('Auto-refresh off');
+          }
+        });
+      })();
+
+      // tooltip popup logic
+      (function(){
+        let popup = null;
+        function ensurePopup(){
+          if (popup) return popup;
+          popup = document.createElement('div');
+          popup.className = 'tooltip-popup';
+          popup.style.display = 'none';
+          document.body.appendChild(popup);
+          return popup;
+        }
+
+        function showPopup(text, x, y){
+          const p = ensurePopup();
+          p.textContent = text;
+          p.style.display = 'block';
+          // position slightly below/right of cursor, but keep on-screen
+          const pad = 12;
+          const rect = p.getBoundingClientRect();
+          let left = x + pad;
+          let top = y + pad;
+          if (left + rect.width > window.innerWidth) left = window.innerWidth - rect.width - pad;
+          if (top + rect.height > window.innerHeight) top = window.innerHeight - rect.height - pad;
+          p.style.left = left + 'px';
+          p.style.top = top + 'px';
+        }
+
+        function hidePopup(){
+          if (!popup) return;
+          popup.style.display = 'none';
+        }
+
+        function attachHandlers(root){
+          root.querySelectorAll('.student').forEach(el => {
+            const tip = el.getAttribute('data-tooltip') || el.title;
+            if (!tip) return;
+            // remove native title to prevent default tooltip
+            el.removeAttribute('title');
+            el.addEventListener('mouseenter', function(ev){
+              showPopup(tip, ev.clientX, ev.clientY);
+            });
+            el.addEventListener('mousemove', function(ev){
+              showPopup(tip, ev.clientX, ev.clientY);
+            });
+            el.addEventListener('mouseleave', function(){ hidePopup(); });
+            // also hide on scroll/resize
+          });
+        }
+
+        // attach after initial load and whenever groups container changes
+        const container = document.getElementById('groups');
+        const mo = new MutationObserver(function(){ attachHandlers(container); });
+        mo.observe(container, { childList: true, subtree: true });
+        // initial attach
+        attachHandlers(container);
+        window.addEventListener('scroll', hidePopup, true);
+        window.addEventListener('resize', hidePopup);
+      })();
+    </script>
+  </body>
+</html>

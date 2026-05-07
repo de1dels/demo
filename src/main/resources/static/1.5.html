@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Random Groups</title>
+    <link rel="stylesheet" href="/style.css">
+    <style>
+      .groups { display:grid; grid-template-columns: repeat(6, 1fr); gap:12px; }
+      .group { background:rgba(255,255,255,0.02); padding:12px; border-radius:8px; min-height:120px; }
+      .group h3 { margin:0 0 8px 0; font-size:16px }
+      table.grid { width:100%; border-collapse:collapse; }
+      table.grid td { vertical-align:top; padding:60px; border-bottom:1px solid rgba(255,255,255,0.03); }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>Random Group Generator</h1>
+      <p>Split students into 6 random groups.</p>
+      <div style="display:flex; gap:10px; margin-bottom:12px;">
+        <button id="gen" class="btn">Shuffle</button>
+        <button id="saveSheet" class="btn secondary">Save sheet</button>
+      </div>
+
+      <div id="groups" class="groups"></div>
+      <p><a class="btn" href="/1.4.html">Edit Groups</a></p>
+      <p><a class="btn" href="index.html">Go Back to Home</a></p>
+
+    </div>
+
+    <script>
+      async function fetchGroups(){
+        // server will return Group objects with id,name,color,students
+        const res = await fetch('/groups/list?shuffle=true');
+        if (!res.ok) throw new Error('failed to fetch groups');
+        return await res.json();
+      }
+
+      function formatStudent(s){
+        if (!s) return '';
+        if (typeof s === 'string') return s;
+        // Try common field names returned by the server-side Student: lastName, firstName
+        const last = s.lastName || s.last || '';
+        const first = s.firstName || s.first || '';
+        let name = '';
+        if (last && first) name = last + ', ' + first;
+        else name = last || first || (s.display || '');
+        return name;
+      }
+
+      function render(groups){
+        const container = document.getElementById('groups');
+        container.innerHTML = '';
+        for (let i=0;i<groups.length;i++){
+          const g = groups[i];
+          const div = document.createElement('div');
+          div.className = 'group';
+          const h = document.createElement('h3');
+          h.style.color = g.color || 'inherit';
+          h.textContent = g.name || ('Group ' + g.id);
+          div.appendChild(h);
+          const ul = document.createElement('div');
+          (g.students || []).forEach(s => {
+            const p = document.createElement('div');
+            p.className="student";
+            p.textContent = formatStudent(s);
+            ul.appendChild(p);
+          });
+          div.appendChild(ul);
+          container.appendChild(div);
+        }
+      }
+
+      document.getElementById('gen').addEventListener('click', async function(){
+        const g = await fetchGroups();
+        render(g);
+      });
+
+      document.getElementById('saveSheet').addEventListener('click', async function(){
+        try {
+          const groups = await fetchGroups();
+          // build a simple HTML page showing the groups in columns
+          let html = '<!doctype html><html><head><meta charset="utf-8"/><title>Groups</title><link rel="stylesheet" href="/style.css"></head><body>';
+          html += '<div class="container">';
+          html += '<h1>Saved Groups</h1>';
+          html += '<div style="display:grid;grid-template-columns:repeat(6,1fr);gap:12px">';
+          groups.forEach(g => {
+            html += '<div style="padding:12px;border-radius:8px;min-height:120px;">';
+            html += '<h3 style="color:' + (g.color || 'inherit') + '">' + (g.name || ('Group ' + g.id)) + '</h3>';
+            html += '<div>';
+            (g.students || []).forEach(s => {
+              const line = formatStudent(s);
+              html += '<div class="student">' + escapeHtml(line) + '</div>';
+            });
+            html += '</div></div>';
+          });
+          html += '</div></div></body></html>';
+
+          const res = await fetch('/groups/saveSheet', { method: 'POST', headers: {'Content-Type':'text/html'}, body: html });
+          const j = await res.json();
+          if (j && j.ok) alert('Saved sheet to: ' + (j.paths && j.paths.join('\n')));
+          else alert('Save failed: ' + (j && j.message));
+        } catch (err) {
+          console.error(err);
+          alert('Error saving sheet');
+        }
+      });
+
+      function escapeHtml(str){
+        return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+      }
+
+      document.getElementById('download').addEventListener('click', async function(){
+        const groups = await fetchGroups();
+        // convert to CSV with columns as groups
+        const maxRows = Math.max(...groups.map(g => (g.students || []).length));
+        let csv = '';
+        for (let r=0;r<maxRows;r++){
+          const row = [];
+          for (let c=0;c<groups.length;c++){
+            const raw = (groups[c].students || [])[r] || '';
+            const cell = formatStudent(raw);
+            // escape quotes inside
+            row.push('"' + String(cell).replace(/"/g, '""') + '"');
+          }
+          csv += row.join(',') + '\n';
+        }
+        const blob = new Blob([csv], {type:'text/csv'});
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url; a.download = 'groups.csv'; document.body.appendChild(a); a.click(); a.remove();
+        URL.revokeObjectURL(url);
+      });
+
+      // initial render
+      fetchGroups().then(render).catch(e=>console.error(e));
+    </script>
+  </body>
+</html>

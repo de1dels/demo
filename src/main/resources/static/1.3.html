@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Reset Complete</title>
+    <link rel="stylesheet" href="/style.css">
+  </head>
+  <body>
+    <div class="container">
+      <h1>Reset</h1>
+      <div class="content">
+        <p>Please drag the file to the upload area.</p>
+
+        <!-- Drag-and-drop CSV upload area -->
+        <div id="drop-zone" style="border:2px dashed #444; padding:18px; border-radius:8px; background:rgba(255,255,255,0.02); color:inherit; text-align:center; margin:14px 0;">
+          <p style="margin:6px 0 2px 0">Drop a CSV file here, or <label for="fileElem" style="color:#60a5fa; text-decoration:underline; cursor:pointer;">go to finder</label></p>
+          <input id="fileElem" type="file" accept=".csv,text/csv" style="display:none" />
+          <div id="file-info" style="margin-top:10px; font-size:14px; color:#ddd"></div>
+          <pre id="csv-preview" style="max-height:220px; overflow:auto; text-align:left; margin-top:12px; background:#0b0b0b; padding:10px; border-radius:6px; color:#eee; display:none;"></pre>
+        </div>
+
+        <p><a class="btn" href="/index.html">Back to Home</a></p>
+        <p><a class="btn" href="/1.4.html">Next</a></p>
+
+
+        <script>
+          (function(){
+            const drop = document.getElementById('drop-zone');
+            const input = document.getElementById('fileElem');
+            const info = document.getElementById('file-info');
+            const preview = document.getElementById('csv-preview');
+
+            function prevent(e){ e.preventDefault(); e.stopPropagation(); }
+            ['dragenter','dragover','dragleave','drop'].forEach(evt => drop.addEventListener(evt, prevent));
+
+            drop.addEventListener('dragover', ()=> drop.style.borderColor = '#60a5fa');
+            drop.addEventListener('dragleave', ()=> drop.style.borderColor = '#444');
+
+            drop.addEventListener('drop', (e)=>{
+              drop.style.borderColor = '#444';
+              const f = e.dataTransfer.files && e.dataTransfer.files[0];
+              if (f) handleFile(f);
+            });
+
+            input.addEventListener('change', (e)=>{
+              const f = e.target.files && e.target.files[0];
+              if (f) handleFile(f);
+            });
+
+            function handleFile(file){
+              if (!file.name.toLowerCase().endsWith('.csv')){
+                info.textContent = 'Please upload a .csv file.';
+                preview.style.display = 'none';
+                return;
+              }
+              info.textContent = `Selected: ${file.name} — ${Math.round(file.size/1024)} KB`;
+              const reader = new FileReader();
+              reader.onload = function(evt){
+                const txt = evt.target.result;
+                const lines = txt.split(/\r?\n/).filter(l=>l.trim().length>0);
+                const show = lines.slice(0, 20).join('\n');
+                preview.textContent = show;
+                preview.style.display = 'block';
+                info.textContent += ` — ${lines.length} row(s)`;
+                // enable confirm/cancel (use DOM lookups here to avoid scoping issues)
+                window.pendingFile = file;
+                const _c = document.getElementById('confirmBtn');
+                if (_c) _c.disabled = false;
+                if (_x) _x.disabled = false;
+              };
+              reader.readAsText(file);
+            }
+          })();
+        </script>
+        <div style="margin-top:12px; display:flex; gap:10px; justify-content:center;">
+          <button id="confirmBtn" class="btn" style="height:auto; padding:0.6em 1em;" disabled>Confirm upload</button>
+        </div>
+        <script>
+          // wire confirm/cancel after definition scope
+          (function(){
+            const confirmBtn = document.getElementById('confirmBtn');
+            const infoEl = document.getElementById('file-info');
+            const previewEl = document.getElementById('csv-preview');
+            // ensure these variables exist in outer scope
+            if (typeof pendingFile === 'undefined') window.pendingFile = null;
+            confirmBtn.addEventListener('click', function(){
+              if (!window.pendingFile) return;
+              if (infoEl) infoEl.textContent += ' — uploading...';
+              const form = new FormData();
+              form.append('file', window.pendingFile, window.pendingFile.name);
+              fetch('/uploadStudents', { method: 'POST', body: form })
+                .then(r => r.json())
+                .then(j => {
+                  if (j && j.ok) {
+                    if (infoEl) infoEl.textContent = 'Uploaded to server — ' + (j.filename || 'inputStudents.csv');
+                    if (previewEl) previewEl.style.display = 'block';
+                  } else {
+                    if (infoEl) infoEl.textContent = 'Upload failed';
+                    console.warn('Upload response', j);
+                  }
+                })
+                .catch(err => {
+                  if (infoEl) infoEl.textContent = 'Upload error';
+                  console.error(err);
+                })
+                .finally(() => {
+                  // clear pending file and disable buttons
+                  window.pendingFile = null;
+                  confirmBtn.disabled = true;
+                });
+            });
+            
+          })();
+        </script>
+      </div>
+    </div>
+  </body>
+</html>

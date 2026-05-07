@@ -1,0 +1,27 @@
+:root { font-family: "Times New Roman", serif; }
+/* keep page centered horizontally but start content lower on the page */
+body { display:flex; align-items:flex-start; justify-content:center; min-height:100vh; margin:0; background:black; color:#fff; }
+/* push the main container down (adjust this value to move further up/down) */
+.container { text-align:center; width:100%; max-width: min(1100px, 94vw); padding:18px 20px; margin-top:18vh; }
+h1 { color:#ffd1d1; margin-bottom:24px; }
+/* stack the two main buttons vertically and center them horizontally */
+.buttons { display:flex; gap:20px; flex-direction:column; justify-content:center; align-items:center; flex-wrap:wrap; }
+.btn {
+	display:inline-flex; align-items:center; justify-content:center; padding:0 1.25em;
+	height:90px; text-decoration:none; color:white;
+	background:linear-gradient(180deg,#7b0000,#560000); border-radius:12px; box-shadow:0 6px 18px rgba(37,99,235,0.18);
+	font-size:20px; font-weight:600; transition:transform .12s ease, box-shadow .12s ease;
+}
+.btn:hover { transform:translateY(-4px); box-shadow:0 14px 30px rgba(0,0,0,0.12); }
+/* Floating button: same styles as .btn but fixed to bottom-right */
+.btn.floating { position:fixed; right:24px; bottom:24px; z-index:1000; }
+@media (max-width:520px) {
+	.btn { height:88px; font-size:18px; }
+}
+.student { padding:4px 0; }
+/* Default content page styles (used by simple pages) */
+.content { padding:36px; background:transparent; color:inherit; }
+.content a { color:#60a5fa; }
+
+footer { margin-top:28px; color:#999; font-size:13px }
+

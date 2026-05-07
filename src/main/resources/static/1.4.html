@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>"Special Requests"</title>
+    <link rel="stylesheet" href="/style.css">
+    <style>
+      .assign-row { display:flex; gap:12px; align-items:center; margin:12px 0 }
+      select { padding:8px; border-radius:6px; background:#111; color:#fff; border:1px solid #333 }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>Manual Assignment</h1>
+      <p>Select a student and a target group, then Confirm to persist the assignment. Use repeatedly for multiple students.</p>
+
+      <div class="assign-row">
+        <div style="flex:1">
+          <label>Student</label>
+          <select id="studentSelect" style="width:100%"><option>Loading...</option></select>
+        </div>
+        <div style="width:180px">
+          <label>Group</label>
+          <select id="groupSelect" style="width:100%"></select>
+        </div>
+        <div>
+          <button id="confirm" class="btn">Confirm</button>
+        </div>
+      </div>
+
+      <div id="status" style="margin-top:8px;color:#ddd"></div>
+      <p><a class="btn" href="/1.3.html">Back</a></p>
+      <p><a class="btn" href="/1.5.html">Next</a></p>
+    </div>
+
+    <script>
+      async function loadStudents(){
+        const res = await fetch('/students');
+        const list = await res.json();
+        const sel = document.getElementById('studentSelect');
+        sel.innerHTML = '';
+        list.forEach(s => {
+          const opt = document.createElement('option');
+          opt.value = s.display;
+          opt.textContent = s.display + (s.email?(' ('+s.email+')'):'');
+          sel.appendChild(opt);
+        });
+      }
+
+      async function loadGroups(){
+        const sel = document.getElementById('groupSelect');
+        sel.innerHTML = '';
+        try {
+          const res = await fetch('/groups/list');
+          if (res.ok) {
+            const defs = await res.json();
+            defs.forEach(g => {
+              const opt = document.createElement('option');
+              opt.value = String(g.id);
+              opt.textContent = g.name || ('Group ' + g.id);
+              sel.appendChild(opt);
+            });
+            return;
+          }
+        } catch (e) {
+          console.error('Could not fetch groups/list', e);
+        }
+        // fallback
+        const names = ['Pink','Purple','Orange','Blue','Yellow','Green'];
+        for (let i=1;i<=6;i++){
+          const opt = document.createElement('option');
+          opt.value = String(i);
+          opt.textContent = (names[i-1] || ('Group '+i));
+          sel.appendChild(opt);
+        }
+      }
+
+      document.getElementById('confirm').addEventListener('click', async function(){
+        const student = document.getElementById('studentSelect').value;
+        const group = document.getElementById('groupSelect').value;
+        const status = document.getElementById('status');
+        status.textContent = 'Saving...';
+        try {
+          const res = await fetch('/assign', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ student: student, group: group }) });
+          const j = await res.json();
+          if (j && j.ok) status.textContent = 'Assigned ' + j.student + ' → ' + j.group;
+          else status.textContent = 'Error: ' + (j.message || 'unknown');
+        } catch (err) {
+          status.textContent = 'Network error';
+          console.error(err);
+        }
+      });
+
+      loadStudents(); loadGroups();
+    </script>
+  </body>
+</html>
