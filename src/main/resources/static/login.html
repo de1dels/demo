@@ -1,0 +1,48 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Login</title>
+  <style>
+    body { font-family: system-ui, sans-serif; padding: 2rem; }
+    .card { max-width: 420px; margin: 2rem auto; padding: 1.5rem; border: 1px solid #ddd; border-radius: 8px; }
+    label { display:block; margin-top: .5rem; }
+    input { width:100%; padding:.5rem; margin-top:.25rem; }
+    button { margin-top: 1rem; padding:.6rem 1rem; }
+    .msg { margin-top:.75rem; color: #b00; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>Student login</h2>
+    <p>Use your email (or Last, First) and password.</p>
+    <label>Account (email or Last, First)
+      <input id="account" />
+    </label>
+    <label>Password
+      <input id="password" type="password" />
+    </label>
+    <button id="login">Log in</button>
+    <div class="msg" id="msg"></div>
+  </div>
+
+  <script>
+    document.getElementById('login').addEventListener('click', async () => {
+      const acct = document.getElementById('account').value.trim();
+      const pwd = document.getElementById('password').value;
+      const msg = document.getElementById('msg');
+      msg.textContent = '';
+      if (!acct || !pwd) { msg.textContent = 'Please enter account and password'; return; }
+      try {
+  const res = await fetch('/login', { method: 'POST', credentials: 'same-origin', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ account: acct, password: pwd }) });
+        const j = await res.json();
+        if (!res.ok) { msg.textContent = j.message || 'Login failed'; return; }
+        // success — redirect to main page
+        window.location.href = '/2.2.html';
+      } catch (e) {
+        msg.textContent = 'Network error';
+      }
+    });
+  </script>
+</body>
+</html>

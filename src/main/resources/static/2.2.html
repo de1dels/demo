@@ -15,7 +15,7 @@
       /* tooltip popup */
       .tooltip-popup {
         position: fixed;
-        background: rgba(0,0,0,0.85);
+        background: rgba(0,0,0,0.9);
         color: #fff7f7;
         padding: 8px 10px;
         border-radius: 6px;
@@ -23,13 +23,36 @@
         white-space: pre-line;
         max-width: 320px;
         z-index: 9999;
-        pointer-events: none;
+        pointer-events: auto; /* allow clicking the kill button */
         box-shadow: 0 4px 14px rgba(0,0,0,0.4);
       }
+      .tooltip-popup .tooltip-kill {
+        display:block;
+        margin-top:8px;
+        padding:6px 8px;
+        border-radius:6px;
+        border:1px solid rgba(255,255,255,0.85);
+        background: transparent;
+        color: #fff;
+        cursor: pointer;
+        width:100%;
+        box-sizing: border-box;
+        text-align:center;
+        font-weight:600;
+      }
+      .tooltip-popup .tooltip-kill:focus { outline: 2px solid rgba(255,255,255,0.9); }
+  /* confirmation modal */
+  .confirm-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 10000; display: flex; align-items: center; justify-content: center; }
+  .confirm-box { background: rgba(0,0,0,0.95); color: #fff; padding: 18px; border-radius: 12px; width: 50vw; height: 50vh; box-sizing: border-box; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; }
+  .confirm-box h2 { margin:0 0 1rem 0; font-size:22px; }
+  .confirm-actions { margin-top:1.25rem; display:flex; gap:10px; }
+  .confirm-actions button { padding:8px 14px; border-radius:8px; border:1px solid rgba(255,255,255,0.15); background:transparent; color:#fff; cursor:pointer; font-weight:600; }
+  .confirm-actions button.primary { background: rgba(255,255,255,0.12); }
     </style>
   </head>
   <body>
     <div class="container">
+      <div id="userInfo" style="text-align:right;margin-bottom:8px;color:#333"></div>
       <h1>Saved Groups (with status)</h1>
       <p>This view shows the saved groups and, on hover, each student's alive state and kill count.</p>
       <div class="controls" style="margin-bottom:12px;">
@@ -39,10 +62,42 @@
       </div>
       <div id="groups" class="groups"></div>
       <p><a class="btn" href="/2.3.html">Rules</a></p>
+      <p><a class="btn" href="/2.4.html">Your Status</a></p>
 
     </div>
 
     <script>
+      // show logged-in user if present
+      async function loadMe() {
+        try {
+          const r = await fetch('/me');
+          if (!r.ok) return;
+          const j = await r.json();
+          const el = document.getElementById('userInfo');
+          // expose the logged-in account for other UI logic (e.g. don't show kill on self)
+          if (j && j.ok) {
+            window._myAccount = j.account || null;
+            const name = j.display || j.account || 'You';
+            el.innerHTML = 'Logged in as <strong>' + escapeHtml(name) + '</strong> <button id="logoutBtn" class="btn">Logout</button>';
+            document.getElementById('logoutBtn').addEventListener('click', async () => {
+              await fetch('/logout', { method: 'POST' });
+              // go to login page
+              location.href = '/login.html';
+            });
+          } else {
+            window._myAccount = null;
+            el.innerHTML = '<a class="btn" href="/login.html">Log in</a>';
+          }
+        } catch (e) {
+          // ignore
+        }
+      }
+
+      function escapeHtml(s){ return String(s).replace(/[&<>\"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+      // run on load
+      loadMe();
+
       async function loadSavedGroups(){
         try {
           const res = await fetch('/groups/list?shuffle=false');
@@ -108,6 +163,8 @@
             p.appendChild(img);
             // keep the name accessible in alt/title but not shown inline
             if (info.title) p.setAttribute('data-tooltip', info.title);
+            // store the student's account/email so the kill button can target it
+            if (s.email) p.setAttribute('data-account', s.email);
             list.appendChild(p);
           });
           div.appendChild(list);
@@ -148,13 +205,57 @@
           popup = document.createElement('div');
           popup.className = 'tooltip-popup';
           popup.style.display = 'none';
+          // state
+          popup._ignoreHide = false;
+          popup._frozen = false; // when true, popup will not follow cursor
+          popup._lastLeft = 0; popup._lastTop = 0;
           document.body.appendChild(popup);
+          // keep popup visible while hovered so the user can click the kill button
+          popup.addEventListener('mouseenter', function(){ popup._ignoreHide = true; });
+          popup.addEventListener('mouseleave', function(){ popup._ignoreHide = false; if (!popup._frozen) hidePopup(); });
           return popup;
         }
 
         function showPopup(text, x, y){
           const p = ensurePopup();
-          p.textContent = text;
+          // if frozen, do not change content or position when moving over other images
+          if (p._frozen) return;
+          // build content: first the text, then a kill button
+          p.innerHTML = '';
+          const lines = String(text).split('\n');
+          for (const line of lines) {
+            const el = document.createElement('div'); el.textContent = line; p.appendChild(el);
+          }
+          // only add a kill button if the hovered account is not the logged-in user
+          try {
+            const hoveredAccount = (window._lastTooltipAccount || null);
+            const mine = window._myAccount || null;
+            if (!(hoveredAccount && mine && String(hoveredAccount).toLowerCase() === String(mine).toLowerCase())) {
+              const btn = document.createElement('button');
+              btn.className = 'tooltip-kill';
+              btn.type = 'button';
+              btn.textContent = 'kill!';
+              btn.addEventListener('click', function(ev){
+                ev.stopPropagation();
+                // show confirmation modal asking if user tapped this student out
+                const account = (window._lastTooltipAccount || null);
+                const nameLine = (p && p.firstChild) ? String(p.firstChild.textContent || '') : '';
+                showConfirm(nameLine, account, async function doKill(){
+                  try {
+                    if (account) {
+                      await fetch('/kill', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ account }) });
+                    }
+                  } catch (e) { /* ignore network errors for now */ }
+                  // close popup after kill
+                  if (p && p.parentNode) p.parentNode.removeChild(p);
+                  popup = null;
+                });
+              });
+              p.appendChild(btn);
+            }
+          } catch (e) {
+            // if any error, be conservative and don't add the kill button
+          }
           p.style.display = 'block';
           // position slightly below/right of cursor, but keep on-screen
           const pad = 12;
@@ -163,12 +264,43 @@
           let top = y + pad;
           if (left + rect.width > window.innerWidth) left = window.innerWidth - rect.width - pad;
           if (top + rect.height > window.innerHeight) top = window.innerHeight - rect.height - pad;
+          // if frozen, preserve last position; otherwise update last position
+          if (p._frozen) {
+            left = p._lastLeft || left;
+            top = p._lastTop || top;
+          } else {
+            p._lastLeft = left; p._lastTop = top;
+          }
           p.style.left = left + 'px';
           p.style.top = top + 'px';
         }
 
+        // Confirm modal helper
+        function showConfirm(nameLine, account, onYes){
+          // build overlay
+          const overlay = document.createElement('div'); overlay.className = 'confirm-overlay';
+          const box = document.createElement('div'); box.className = 'confirm-box';
+          const heading = document.createElement('h2');
+          // extract display name (first child contains name or similar)
+          const displayName = (nameLine && nameLine.split('\n')[0]) ? nameLine.split('\n')[0].replace(/,/g, ' ') : (account || 'this player');
+          heading.textContent = 'Did you tap ' + displayName + ' out?';
+          box.appendChild(heading);
+          const actions = document.createElement('div'); actions.className = 'confirm-actions';
+          const yes = document.createElement('button'); yes.className = 'primary'; yes.textContent = 'Yes';
+          const no = document.createElement('button'); no.textContent = 'No';
+          actions.appendChild(yes); actions.appendChild(no); box.appendChild(actions); overlay.appendChild(box);
+          document.body.appendChild(overlay);
+
+          function cleanup(){ try { if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay); } catch(e){} }
+          yes.addEventListener('click', async function(){ cleanup(); if (typeof onYes === 'function') await onYes(); });
+          no.addEventListener('click', function(){ cleanup(); });
+        }
+
         function hidePopup(){
           if (!popup) return;
+          // don't hide while popup is hovered or explicitly frozen
+          if (popup._ignoreHide) return;
+          if (popup._frozen) return;
           popup.style.display = 'none';
         }
 
@@ -179,12 +311,26 @@
             // remove native title to prevent default tooltip
             el.removeAttribute('title');
             el.addEventListener('mouseenter', function(ev){
-              showPopup(tip, ev.clientX, ev.clientY);
+              // record account email on window so the kill button knows which account to act on
+                // prefer an explicit data-account attribute if present
+                const acct = el.getAttribute('data-account') || null;
+                window._lastTooltipAccount = acct;
+                showPopup(tip, ev.clientX, ev.clientY);
             });
             el.addEventListener('mousemove', function(ev){
               showPopup(tip, ev.clientX, ev.clientY);
             });
-            el.addEventListener('mouseleave', function(){ hidePopup(); });
+            el.addEventListener('mouseleave', function(){ if (!popup || !popup._frozen) hidePopup(); });
+            el.addEventListener('click', function(ev){
+              ev.stopPropagation();
+              // freeze the popup at its current position so it no longer follows the cursor
+              const p = ensurePopup();
+              try {
+                const rect = p.getBoundingClientRect();
+                p._lastLeft = rect.left; p._lastTop = rect.top;
+                p._frozen = true;
+              } catch (e) { p._frozen = true; }
+            });
             // also hide on scroll/resize
           });
         }
@@ -197,6 +343,17 @@
         attachHandlers(container);
         window.addEventListener('scroll', hidePopup, true);
         window.addEventListener('resize', hidePopup);
+        // clicking anywhere outside the popup should unfreeze it and allow the popup to move again
+        document.addEventListener('click', function(ev){
+          if (!popup) return;
+          if (popup.contains(ev.target)) return; // clicks inside popup do nothing
+          // unfreeze so future hovers move the popup again
+          popup._frozen = false;
+          popup._ignoreHide = false;
+          // hide now so next hover will show a moving popup at the cursor
+          hidePopup();
+          window._lastTooltipAccount = null;
+        });
       })();
     </script>
   </body>
