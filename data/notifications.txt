@@ -1,3 +1,4 @@
 479bd8af-4d60-4f2f-96d9-40e3c1d17b81|2026SophiaZD@chapin.edu|2026haleyz@chapin.edu|1778265649423|false||
-e6307ae1-80e1-448b-a2f0-3bb712376dad|2026CarisK@chapin.edu|2026OluwafirebomiA@chapin.edu|1778595275094|false||
-bbf3b5dc-cab2-4c69-8e02-5b46467ba2e4|2026XHaleyZ@chapin.edu|2026OluwafirebomiA@chapin.edu|1778595293331|false||
+e6307ae1-80e1-448b-a2f0-3bb712376dad|2026CarisK@chapin.edu|2026OluwafirebomiA@chapin.edu|1778595275094|true|no|1778600953507
+bbf3b5dc-cab2-4c69-8e02-5b46467ba2e4|2026HaleyZ@chapin.edu|2026OluwafirebomiA@chapin.edu|1778595293331|true|yes|1778600719544
+cfff4b10-1f32-4ae8-811d-75d51056ff71|2026AllisonY@chapin.edu|2026OluwafirebomiA@chapin.edu|1778599185112|false||

@@ -18,9 +18,15 @@ import java.security.MessageDigest;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.List;
+import java.util.ArrayList;
+import java.nio.file.StandardOpenOption;
 
 @RestController
 public class LoginController {
+
+    // If accounts.csv contains a shared default hash for new accounts, treat that as "needs setup"
+    private static final String DEFAULT_PASSWORD_HASH = "75K3eLr+dx6JJFuJ7LwIpEpOFmwGZZkRiB84PURz6U8="; // common placeholder found in csv
 
     // Simple contract:
     // POST /login { "account": "email or last, first", "password": "..." }
@@ -104,7 +110,81 @@ public class LoginController {
             if (accountToHash.containsKey(killsKey)) {
                 try { session.setAttribute("kills", Integer.parseInt(accountToHash.get(killsKey))); } catch (Exception ignored) {}
             }
-            return ResponseEntity.ok(Map.of("ok", true, "name", display));
+            // If this account's stored password equals the default placeholder, indicate the client should prompt
+            boolean needsSetup = DEFAULT_PASSWORD_HASH.equals(stored) || (stored != null && stored.isBlank());
+            Map<String, Object> resp = new HashMap<>();
+            resp.put("ok", true);
+            resp.put("name", display);
+            if (needsSetup) resp.put("needsPasswordSetup", true);
+            return ResponseEntity.ok(resp);
+        } catch (Exception ex) {
+            ex.printStackTrace();
+            return ResponseEntity.status(500).body(Map.of("ok", false, "message", ex.getMessage()));
+        }
+    }
+
+    @PostMapping("/setPassword")
+    public ResponseEntity<?> setPassword(@RequestBody Map<String, String> body, HttpSession session) {
+        String acct = body.getOrDefault("account", "").trim();
+        String newPassword = body.getOrDefault("password", "");
+        if (acct.isBlank() || newPassword.isBlank()) return ResponseEntity.badRequest().body(Map.of("ok", false, "message", "account and password required"));
+
+        // ensure user is logged in as that account
+        Object sessAcct = session.getAttribute("account");
+        if (sessAcct == null || !String.valueOf(sessAcct).equalsIgnoreCase(acct)) {
+            return ResponseEntity.status(403).body(Map.of("ok", false, "message", "not authenticated as that account"));
+        }
+
+        try {
+            // compute base64-encoded SHA-256 of new password
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(newPassword.getBytes(StandardCharsets.UTF_8));
+            String base64 = Base64.getEncoder().encodeToString(digest);
+
+            // candidate files to update (same order used for reading)
+            Path[] candidates = new Path[] {
+                    Path.of("src", "main", "resources", "static", "accounts.csv"),
+                    Path.of("static", "accounts.csv"),
+                    Path.of("accounts.csv")
+            };
+
+            // For each existing file, replace the matching account's password column
+            List<String> updatedFiles = new ArrayList<>();
+            for (Path p : candidates) {
+                if (!p.toFile().exists()) continue;
+                List<String> lines = Files.readAllLines(p, StandardCharsets.UTF_8);
+                boolean changed = false;
+                for (int i = 0; i < lines.size(); i++) {
+                    String line = lines.get(i).trim();
+                    if (line.isEmpty()) continue;
+                    String[] cols = line.split(",", -1);
+                    for (int j = 0; j < cols.length; j++) cols[j] = cols[j].trim().replaceAll("^\"|\"$", "");
+                    String last = cols.length >= 1 ? cols[0] : "";
+                    String first = cols.length >= 2 ? cols[1] : "";
+                    String email = cols.length >= 3 ? cols[2] : "";
+                    String key = email.isBlank() ? (last + ", " + first) : email;
+                    if (key.equalsIgnoreCase(acct)) {
+                        // ensure at least 7 columns
+                        String[] newCols = new String[Math.max(cols.length, 7)];
+                        for (int k = 0; k < newCols.length; k++) newCols[k] = k < cols.length ? cols[k] : "";
+                        newCols[newCols.length - 1] = base64; // last column is password/hash
+                        // rebuild line (preserve commas)
+                        StringBuilder sb = new StringBuilder();
+                        for (int k = 0; k < newCols.length; k++) {
+                            if (k > 0) sb.append(',');
+                            sb.append(newCols[k]);
+                        }
+                        lines.set(i, sb.toString());
+                        changed = true;
+                    }
+                }
+                if (changed) {
+                    Files.write(p, lines, StandardCharsets.UTF_8, StandardOpenOption.TRUNCATE_EXISTING);
+                    updatedFiles.add(p.toString());
+                }
+            }
+
+            return ResponseEntity.ok(Map.of("ok", true, "updated", updatedFiles));
         } catch (Exception ex) {
             ex.printStackTrace();
             return ResponseEntity.status(500).body(Map.of("ok", false, "message", ex.getMessage()));

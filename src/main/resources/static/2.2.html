@@ -67,6 +67,89 @@
     </div>
 
     <script>
+      // Notifications polling and centered modal popup
+      (function(){
+        let polling = false;
+        let seen = new Set();
+        async function pollNotifications(){
+          try {
+            const r = await fetch('/notifications/list');
+            if (!r.ok) return;
+            const arr = await r.json();
+            if (!Array.isArray(arr) || arr.length === 0) return;
+            for (const n of arr) {
+              if (!n || !n.id) continue;
+              if (seen.has(n.id)) continue;
+              seen.add(n.id);
+              // show centered modal for this notification
+              showNotificationModal(n);
+              // show one at a time
+              break;
+            }
+          } catch (e) { /* ignore */ }
+        }
+
+        function showNotificationModal(n) {
+          // overlay
+          const overlay = document.createElement('div'); overlay.style.position='fixed'; overlay.style.inset='0'; overlay.style.background='rgba(0,0,0,0.6)'; overlay.style.zIndex='20000'; overlay.id='notifOverlay';
+          // centered box
+          const box = document.createElement('div'); box.style.width='min(520px, 90vw)'; box.style.padding='18px'; box.style.borderRadius='12px'; box.style.background='#fff'; box.style.color='#000'; box.style.margin='0 auto'; box.style.position='relative'; box.style.top='20vh';
+          const h = document.createElement('h2'); h.textContent='You were tapped out!'; box.appendChild(h);
+          const p = document.createElement('p');
+          // Try to show the killer's First Last name instead of email. Heuristics:
+          // 1) Look for a rendered element with data-account matching the killer and use its img.alt or tooltip
+          // 2) If killer is "Last, First" swap to "First Last"
+          // 3) Fallback to the raw killer string
+          let killerDisplay = '';
+          try {
+            if (n.killer) {
+              // DOM lookup (rendered groups may contain data-account attributes)
+              const maybe = document.querySelector('[data-account="' + String(n.killer).replace(/"/g, '\\"') + '"]');
+              if (maybe) {
+                const img = maybe.querySelector('img');
+                if (img && img.alt) {
+                  const alt = img.alt.trim();
+                  if (alt.includes(',')) {
+                    const parts = alt.split(',').map(s=>s.trim()); killerDisplay = parts[1] + ' ' + parts[0];
+                  } else killerDisplay = alt;
+                } else {
+                  const tip = maybe.getAttribute('data-tooltip') || maybe.title || '';
+                  if (tip) {
+                    const firstLine = tip.split('\n')[0];
+                    if (firstLine.includes(',')) { const parts = firstLine.split(',').map(s=>s.trim()); killerDisplay = parts[1] + ' ' + parts[0]; }
+                    else killerDisplay = firstLine;
+                  }
+                }
+              }
+              if (!killerDisplay) {
+                const k = String(n.killer).trim();
+                if (k.includes(',')) { const parts = k.split(',').map(s=>s.trim()); killerDisplay = parts[1] + ' ' + parts[0]; }
+                else killerDisplay = k;
+              }
+            }
+          } catch (e) { killerDisplay = String(n.killer || ''); }
+          p.textContent = killerDisplay ? (killerDisplay + ' tapped you out.') : 'You were tapped out.';
+          box.appendChild(p);
+          const actions = document.createElement('div'); actions.style.display='flex'; actions.style.gap='8px'; actions.style.justifyContent='center'; actions.style.marginTop='12px';
+          const yes = document.createElement('button'); yes.textContent='Yes — I was tapped'; yes.style.padding='8px 12px'; yes.style.fontWeight='600';
+          const no = document.createElement('button'); no.textContent='No — I deny it'; no.style.padding='8px 12px';
+          actions.appendChild(yes); actions.appendChild(no); box.appendChild(actions);
+          overlay.appendChild(box); document.body.appendChild(overlay);
+
+          yes.addEventListener('click', async ()=>{ await respond(n.id, 'yes'); closeModal(); });
+          no.addEventListener('click', async ()=>{ await respond(n.id, 'no'); closeModal(); });
+          function closeModal(){ try{ const o=document.getElementById('notifOverlay'); if (o && o.parentNode) o.parentNode.removeChild(o); }catch(e){} }
+        }
+
+        async function respond(id, response) {
+          try {
+            await fetch('/notifications/respond', { method:'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin', body: JSON.stringify({ id, response }) });
+          } catch (e) { /* ignore */ }
+        }
+
+        // start polling every 3 seconds
+        setInterval(pollNotifications, 3000);
+      })();
       // show logged-in user if present
       async function loadMe() {
         try {
@@ -160,6 +243,13 @@
             const img = document.createElement('img');
             img.src = '/img/spoon_' + colorKey + '.png';
             img.alt = info.text || 'student';
+            // if student is explicitly marked out/alive=false, make the spoon half-transparent
+            try {
+              const aliveFlag = (typeof s.alive !== 'undefined') ? s.alive : null;
+              if (aliveFlag === false || String(aliveFlag).toLowerCase() === 'false') {
+                img.style.opacity = '0.5';
+              }
+            } catch (e) {}
             p.appendChild(img);
             // keep the name accessible in alt/title but not shown inline
             if (info.title) p.setAttribute('data-tooltip', info.title);

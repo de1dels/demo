@@ -14,6 +14,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.springframework.web.bind.annotation.GetMapping;
 
 @RestController
 public class NotificationsController {
@@ -95,6 +96,40 @@ public class NotificationsController {
         }
 
         return ResponseEntity.ok(Map.of("ok", true));
+    }
+
+    @GetMapping("/notifications/list")
+    public ResponseEntity<?> listNotifications(HttpSession session) {
+        Object acctObj = session.getAttribute("account");
+        if (acctObj == null) return ResponseEntity.status(401).body(Map.of("ok", false, "message", "not logged in"));
+        String acct = String.valueOf(acctObj);
+
+        synchronized (LOCK) {
+            try {
+                List<String> lines = new ArrayList<>();
+                if (Files.exists(NOTIF_PATH)) lines = Files.readAllLines(NOTIF_PATH, StandardCharsets.UTF_8);
+                List<Map<String, Object>> out = new ArrayList<>();
+                for (String l : lines) {
+                    if (l == null || l.trim().isEmpty()) continue;
+                    String[] parts = splitEscaped(l);
+                    // expect: id|target|killer|ts|ack|response|responseTs
+                    String id = unesc(parts.length > 0 ? parts[0] : "");
+                    String target = unesc(parts.length > 1 ? parts[1] : "");
+                    String killer = unesc(parts.length > 2 ? parts[2] : "");
+                    String ts = parts.length > 3 ? parts[3] : "";
+                    String ack = parts.length > 4 ? parts[4] : "false";
+                    // ignore response and responseTs for listing pending notifications
+                    // only include notifications targeted to this account and not yet acknowledged
+                    if (target.equalsIgnoreCase(acct) && (ack == null || ack.equalsIgnoreCase("false"))) {
+                        out.add(Map.of("ok", true, "id", id, "target", target, "killer", killer, "ts", ts));
+                    }
+                }
+                return ResponseEntity.ok(out);
+            } catch (Exception e) {
+                e.printStackTrace();
+                return ResponseEntity.status(500).body(Map.of("ok", false, "message", e.getMessage()));
+            }
+        }
     }
 
     private static String[] splitEscaped(String s) {

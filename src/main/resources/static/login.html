@@ -27,22 +27,68 @@
   </div>
 
   <script>
+    const msg = document.getElementById('msg');
+    async function doLogin(acct, pwd) {
+      msg.textContent = '';
+      const res = await fetch('/login', { method: 'POST', credentials: 'same-origin', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ account: acct, password: pwd }) });
+      const j = await res.json();
+      if (!res.ok) { msg.textContent = j.message || 'Login failed'; return null; }
+      return j;
+    }
+
+    async function doSetPassword(acct, newPwd) {
+      msg.textContent = '';
+      const res = await fetch('/setPassword', { method: 'POST', credentials: 'same-origin', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ account: acct, password: newPwd }) });
+      const j = await res.json();
+      if (!res.ok) { msg.textContent = j.message || 'Failed to set password'; return null; }
+      return j;
+    }
+
     document.getElementById('login').addEventListener('click', async () => {
       const acct = document.getElementById('account').value.trim();
       const pwd = document.getElementById('password').value;
-      const msg = document.getElementById('msg');
-      msg.textContent = '';
       if (!acct || !pwd) { msg.textContent = 'Please enter account and password'; return; }
       try {
-  const res = await fetch('/login', { method: 'POST', credentials: 'same-origin', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ account: acct, password: pwd }) });
-        const j = await res.json();
-        if (!res.ok) { msg.textContent = j.message || 'Login failed'; return; }
+        const j = await doLogin(acct, pwd);
+        if (!j) return;
+        if (j.needsPasswordSetup) {
+          // show inline password setup UI
+          showSetupForm(acct);
+          return;
+        }
         // success — redirect to main page
         window.location.href = '/2.2.html';
-      } catch (e) {
-        msg.textContent = 'Network error';
-      }
+      } catch (e) { msg.textContent = 'Network error'; }
     });
+
+    function showSetupForm(acct) {
+      const card = document.querySelector('.card');
+      card.innerHTML = `
+        <h2>Set your password</h2>
+        <p>Please choose a secure password for <strong>${acct}</strong>.</p>
+        <label>New password
+          <input id="newpwd" type="password" />
+        </label>
+        <label>Confirm password
+          <input id="confirmpwd" type="password" />
+        </label>
+        <button id="setpw">Set password</button>
+        <div class="msg" id="msg"></div>
+      `;
+      document.getElementById('setpw').addEventListener('click', async () => {
+        const np = document.getElementById('newpwd').value;
+        const cp = document.getElementById('confirmpwd').value;
+        const m = document.getElementById('msg');
+        m.textContent = '';
+        if (!np || np !== cp) { m.textContent = 'Passwords must match'; return; }
+        try {
+          const r = await doSetPassword(acct, np);
+          if (!r) return;
+          // success — reload to protected area
+          window.location.href = '/2.2.html';
+        } catch (e) { m.textContent = 'Network error'; }
+      });
+    }
   </script>
 </body>
 </html>

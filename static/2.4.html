@@ -1,0 +1,136 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>Player Status</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <style>
+    html,body { height:100%; margin:0; font-family: system-ui, -apple-system, Roboto, 'Segoe UI', sans-serif; }
+    .card { max-width:560px; margin:6vh auto; padding:2rem; border-radius:12px; background: rgba(255,255,255,0.06); color:#fff; box-shadow:0 6px 30px rgba(0,0,0,0.35); }
+    h1 { margin:0 0 0.5rem 0; font-size:28px; }
+    .meta { margin-top:1rem; font-size:18px; }
+    .label { color:rgba(255,255,255,0.75); font-size:13px; }
+    .value { font-weight:600; font-size:18px; }
+    .logout { margin-top:1rem; }
+  </style>
+</head>
+<body>
+  <div class="card" id="card">
+    <h1 id="name">Loading...</h1>
+    <div class="meta"><div class="label">Status</div><div class="value" id="status">—</div></div>
+    <div class="meta"><div class="label">Kills</div><div class="value" id="kills">—</div></div>
+    <div class="logout"><button id="logoutBtn">Logout</button></div>
+  </div>
+
+  <script>
+    function darkenHex(hex, amt){
+      if (!hex) return '#222';
+      // normalize #RRGGBB
+      hex = hex.replace('#','').trim();
+      if (hex.length === 3) hex = hex.split('').map(c=>c+c).join('');
+      const num = parseInt(hex,16);
+      let r = (num >> 16) & 0xff;
+      let g = (num >> 8) & 0xff;
+      let b = num & 0xff;
+      r = Math.max(0, Math.min(255, Math.floor(r*(1-amt))));
+      g = Math.max(0, Math.min(255, Math.floor(g*(1-amt))));
+      b = Math.max(0, Math.min(255, Math.floor(b*(1-amt))));
+      return '#' + [r,g,b].map(v=>v.toString(16).padStart(2,'0')).join('');
+    }
+
+    async function init(){
+      try {
+        const meRes = await fetch('/me');
+        const me = await meRes.json();
+        if (!me.ok) { document.getElementById('name').textContent = 'Not logged in'; return; }
+        const account = me.account;
+        const display = me.display || account;
+        const team = (me.teamColor || 'none').toLowerCase();
+
+        // fetch groups to find the color and the student's full record (alive/kills)
+        const groupsRes = await fetch('/groups/list?shuffle=false');
+        const groups = await groupsRes.json();
+        let found = null;
+        let color = null;
+        for (const g of groups){
+          if (g.name && g.name.toLowerCase() === team) color = g.color;
+          for (const s of (g.students||[])){
+            if ((s.email && s.email.toLowerCase() === String(account).toLowerCase()) || (String(display).toLowerCase() === ((s.lastName||'') + ', ' + (s.firstName||'')).toLowerCase())){
+              found = s; if (!color) color = g.color; break;
+            }
+          }
+          if (found) break;
+        }
+
+        document.getElementById('name').textContent = (found ? (found.firstName + ' ' + found.lastName) : display);
+        // Use the 5th index (alive) from the authoritative session /me when available.
+        // If me.alive is true -> show 'Alive', if false -> show 'dead'. Fall back to the groups/student record when missing.
+        if (me.alive !== undefined && me.alive !== null) {
+          document.getElementById('status').textContent = (me.alive ? 'Alive' : 'dead');
+        } else if (found) {
+          document.getElementById('status').textContent = (found.alive ? 'Alive' : 'dead');
+        } else {
+          document.getElementById('status').textContent = 'unknown';
+        }
+        // Prefer me.kills (from accounts.csv) when present, otherwise fall back to the student record
+        document.getElementById('kills').textContent = (me.kills !== undefined && me.kills !== null ? String(me.kills) : (found ? String(found.kills||0) : '0'));
+
+        // style background according to group color (darken)
+        if (color){
+          document.body.style.background = darkenHex(color, 0.35);
+          // make card slightly translucent lighter
+          document.getElementById('card').style.background = 'rgba(255,255,255,0.07)';
+        } else {
+          document.body.style.background = '#222';
+        }
+
+        document.getElementById('logoutBtn').addEventListener('click', async ()=>{
+          await fetch('/logout', { method:'POST' });
+          location.href = '/login.html';
+        });
+      } catch (e){
+        document.getElementById('name').textContent = 'Error loading';
+        console.error(e);
+      }
+    }
+    init();
+  </script>
+  <script>
+    // Notifications polling modal (show only for logged-in target)
+    (function(){
+      let seen = new Set();
+      async function pollNotifications(){
+        try {
+          const r = await fetch('/notifications/list');
+          if (!r.ok) return;
+          const arr = await r.json();
+          if (!Array.isArray(arr) || arr.length === 0) return;
+          for (const n of arr) {
+            if (!n || !n.id) continue;
+            if (seen.has(n.id)) continue;
+            seen.add(n.id);
+            showNotificationModal(n);
+            break;
+          }
+        } catch (e) {}
+      }
+      function showNotificationModal(n){
+        const overlay = document.createElement('div'); overlay.style.position='fixed'; overlay.style.inset='0'; overlay.style.background='rgba(0,0,0,0.6)'; overlay.style.zIndex='20000';
+        const box = document.createElement('div'); box.style.width='min(520px, 90vw)'; box.style.padding='18px'; box.style.borderRadius='12px'; box.style.background='#fff'; box.style.color='#000'; box.style.margin='0 auto'; box.style.position='relative'; box.style.top='20vh';
+        const h = document.createElement('h2'); h.textContent='You were tapped out!'; box.appendChild(h);
+        const p = document.createElement('p'); p.textContent = (n.killer ? (n.killer + ' tapped you out.') : 'You were tapped out.'); box.appendChild(p);
+        const actions = document.createElement('div'); actions.style.display='flex'; actions.style.gap='8px'; actions.style.justifyContent='center'; actions.style.marginTop='12px';
+        const yes = document.createElement('button'); yes.textContent='Yes — I was tapped'; yes.style.padding='8px 12px'; yes.style.fontWeight='600';
+        const no = document.createElement('button'); no.textContent='No — I deny it'; no.style.padding='8px 12px';
+        actions.appendChild(yes); actions.appendChild(no); box.appendChild(actions);
+        overlay.appendChild(box); document.body.appendChild(overlay);
+        yes.addEventListener('click', async ()=>{ await respond(n.id, 'yes'); closeModal(); });
+        no.addEventListener('click', async ()=>{ await respond(n.id, 'no'); closeModal(); });
+        function closeModal(){ try{ document.body.removeChild(overlay); } catch(e){} }
+      }
+      async function respond(id, response){ try { await fetch('/notifications/respond', { method:'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin', body: JSON.stringify({ id, response }) }); } catch(e){} }
+      setInterval(pollNotifications, 3000);
+    })();
+  </script>
+</body>
+</html>

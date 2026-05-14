@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Saved Groups (with status)</title>
+    <link rel="stylesheet" href="/style.css">
+    <style>
+      .groups { display:grid; grid-template-columns: repeat(6, 1fr); gap:12px; }
+      .group { background:rgba(255, 255, 255, 0); padding:12px; border-radius:8px; min-height:120px; }
+      .group h3 { margin:0 0 8px 0; font-size:16px }
+      .student { padding:4px 0; }
+  .student img { width:28px; height:28px; vertical-align:middle; border-radius:4px; }
+      .student[title] { cursor: help; }
+      /* tooltip popup */
+      .tooltip-popup {
+        position: fixed;
+        background: rgba(0,0,0,0.9);
+        color: #fff7f7;
+        padding: 8px 10px;
+        border-radius: 6px;
+        font-size: 13px;
+        white-space: pre-line;
+        max-width: 320px;
+        z-index: 9999;
+        pointer-events: auto; /* allow clicking the kill button */
+        box-shadow: 0 4px 14px rgba(0,0,0,0.4);
+      }
+      .tooltip-popup .tooltip-kill {
+        display:block;
+        margin-top:8px;
+        padding:6px 8px;
+        border-radius:6px;
+        border:1px solid rgba(255,255,255,0.85);
+        background: transparent;
+        color: #fff;
+        cursor: pointer;
+        width:100%;
+        box-sizing: border-box;
+        text-align:center;
+        font-weight:600;
+      }
+      .tooltip-popup .tooltip-kill:focus { outline: 2px solid rgba(255,255,255,0.9); }
+  /* confirmation modal */
+  .confirm-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 10000; display: flex; align-items: center; justify-content: center; }
+  .confirm-box { background: rgba(0,0,0,0.95); color: #fff; padding: 18px; border-radius: 12px; width: 50vw; height: 50vh; box-sizing: border-box; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; }
+  .confirm-box h2 { margin:0 0 1rem 0; font-size:22px; }
+  .confirm-actions { margin-top:1.25rem; display:flex; gap:10px; }
+  .confirm-actions button { padding:8px 14px; border-radius:8px; border:1px solid rgba(255,255,255,0.15); background:transparent; color:#fff; cursor:pointer; font-weight:600; }
+  .confirm-actions button.primary { background: rgba(255,255,255,0.12); }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div id="userInfo" style="text-align:right;margin-bottom:8px;color:#333"></div>
+      <h1>Saved Groups (with status)</h1>
+      <p>This view shows the saved groups and, on hover, each student's alive state and kill count.</p>
+      <div class="controls" style="margin-bottom:12px;">
+        <button id="reloadBtn" class="btn">Reload groups</button>
+        <label style="margin-left:12px"><input type="checkbox" id="autoRefreshChk"> Auto-refresh</label>
+        <span id="status" style="margin-left:12px;color:#666"></span>
+      </div>
+      <div id="groups" class="groups"></div>
+      <p><a class="btn" href="/2.3.html">Rules</a></p>
+      <p><a class="btn" href="/2.4.html">Your Status</a></p>
+
+    </div>
+
+    <script>
+      // Notifications polling and centered modal popup
+      (function(){
+        let polling = false;
+        let seen = new Set();
+        async function pollNotifications(){
+          try {
+            const r = await fetch('/notifications/list');
+            if (!r.ok) return;
+            const arr = await r.json();
+            if (!Array.isArray(arr) || arr.length === 0) return;
+            for (const n of arr) {
+              if (!n || !n.id) continue;
+              if (seen.has(n.id)) continue;
+              seen.add(n.id);
+              // show centered modal for this notification
+              showNotificationModal(n);
+              // show one at a time
+              break;
+            }
+          } catch (e) { /* ignore */ }
+        }
+
+        function showNotificationModal(n) {
+          // overlay
+          const overlay = document.createElement('div'); overlay.style.position='fixed'; overlay.style.inset='0'; overlay.style.background='rgba(0,0,0,0.6)'; overlay.style.zIndex='20000'; overlay.id='notifOverlay';
+          // centered box
+          const box = document.createElement('div'); box.style.width='min(520px, 90vw)'; box.style.padding='18px'; box.style.borderRadius='12px'; box.style.background='#fff'; box.style.color='#000'; box.style.margin='0 auto'; box.style.position='relative'; box.style.top='20vh';
+          const h = document.createElement('h2'); h.textContent='You were tapped out!'; box.appendChild(h);
+          const p = document.createElement('p');
+          // Try to show the killer's First Last name instead of email. Heuristics:
+          // 1) Look for a rendered element with data-account matching the killer and use its img.alt or tooltip
+          // 2) If killer is "Last, First" swap to "First Last"
+          // 3) Fallback to the raw killer string
+          let killerDisplay = '';
+          try {
+            if (n.killer) {
+              // DOM lookup (rendered groups may contain data-account attributes)
+              const maybe = document.querySelector('[data-account="' + String(n.killer).replace(/"/g, '\\"') + '"]');
+              if (maybe) {
+                const img = maybe.querySelector('img');
+                if (img && img.alt) {
+                  const alt = img.alt.trim();
+                  if (alt.includes(',')) {
+                    const parts = alt.split(',').map(s=>s.trim()); killerDisplay = parts[1] + ' ' + parts[0];
+                  } else killerDisplay = alt;
+                } else {
+                  const tip = maybe.getAttribute('data-tooltip') || maybe.title || '';
+                  if (tip) {
+                    const firstLine = tip.split('\n')[0];
+                    if (firstLine.includes(',')) { const parts = firstLine.split(',').map(s=>s.trim()); killerDisplay = parts[1] + ' ' + parts[0]; }
+                    else killerDisplay = firstLine;
+                  }
+                }
+              }
+              if (!killerDisplay) {
+                const k = String(n.killer).trim();
+                if (k.includes(',')) { const parts = k.split(',').map(s=>s.trim()); killerDisplay = parts[1] + ' ' + parts[0]; }
+                else killerDisplay = k;
+              }
+            }
+          } catch (e) { killerDisplay = String(n.killer || ''); }
+          p.textContent = killerDisplay ? (killerDisplay + ' tapped you out.') : 'You were tapped out.';
+          box.appendChild(p);
+          const actions = document.createElement('div'); actions.style.display='flex'; actions.style.gap='8px'; actions.style.justifyContent='center'; actions.style.marginTop='12px';
+          const yes = document.createElement('button'); yes.textContent='Yes — I was tapped'; yes.style.padding='8px 12px'; yes.style.fontWeight='600';
+          const no = document.createElement('button'); no.textContent='No — I deny it'; no.style.padding='8px 12px';
+          actions.appendChild(yes); actions.appendChild(no); box.appendChild(actions);
+          overlay.appendChild(box); document.body.appendChild(overlay);
+
+          yes.addEventListener('click', async ()=>{ await respond(n.id, 'yes'); closeModal(); });
+          no.addEventListener('click', async ()=>{ await respond(n.id, 'no'); closeModal(); });
+          function closeModal(){ try{ const o=document.getElementById('notifOverlay'); if (o && o.parentNode) o.parentNode.removeChild(o); }catch(e){} }
+        }
+
+        async function respond(id, response) {
+          try {
+            await fetch('/notifications/respond', { method:'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin', body: JSON.stringify({ id, response }) });
+          } catch (e) { /* ignore */ }
+        }
+
+        // start polling every 3 seconds
+        setInterval(pollNotifications, 3000);
+      })();
+      // show logged-in user if present
+      async function loadMe() {
+        try {
+          const r = await fetch('/me');
+          if (!r.ok) return;
+          const j = await r.json();
+          const el = document.getElementById('userInfo');
+          // expose the logged-in account for other UI logic (e.g. don't show kill on self)
+          if (j && j.ok) {
+            window._myAccount = j.account || null;
+            const name = j.display || j.account || 'You';
+            el.innerHTML = 'Logged in as <strong>' + escapeHtml(name) + '</strong> <button id="logoutBtn" class="btn">Logout</button>';
+            document.getElementById('logoutBtn').addEventListener('click', async () => {
+              await fetch('/logout', { method: 'POST' });
+              // go to login page
+              location.href = '/login.html';
+            });
+          } else {
+            window._myAccount = null;
+            el.innerHTML = '<a class="btn" href="/login.html">Log in</a>';
+          }
+        } catch (e) {
+          // ignore
+        }
+      }
+
+      function escapeHtml(s){ return String(s).replace(/[&<>\"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+      // run on load
+      loadMe();
+
+      async function loadSavedGroups(){
+        try {
+          const res = await fetch('/groups/list?shuffle=false');
+          if (!res.ok) throw new Error('no groups');
+          const groups = await res.json();
+          renderGroups(groups);
+          return;
+        } catch (err) {
+          console.warn('Could not load /groups/list, falling back to 1.6.html', err);
+        }
+
+    }
+    </script>
+  </body>
+</html>

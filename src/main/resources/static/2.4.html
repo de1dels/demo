@@ -95,5 +95,42 @@
     }
     init();
   </script>
+  <script>
+    // Notifications polling modal (show only for logged-in target)
+    (function(){
+      let seen = new Set();
+      async function pollNotifications(){
+        try {
+          const r = await fetch('/notifications/list');
+          if (!r.ok) return;
+          const arr = await r.json();
+          if (!Array.isArray(arr) || arr.length === 0) return;
+          for (const n of arr) {
+            if (!n || !n.id) continue;
+            if (seen.has(n.id)) continue;
+            seen.add(n.id);
+            showNotificationModal(n);
+            break;
+          }
+        } catch (e) {}
+      }
+      function showNotificationModal(n){
+        const overlay = document.createElement('div'); overlay.style.position='fixed'; overlay.style.inset='0'; overlay.style.background='rgba(0,0,0,0.6)'; overlay.style.zIndex='20000';
+        const box = document.createElement('div'); box.style.width='min(520px, 90vw)'; box.style.padding='18px'; box.style.borderRadius='12px'; box.style.background='#fff'; box.style.color='#000'; box.style.margin='0 auto'; box.style.position='relative'; box.style.top='20vh';
+        const h = document.createElement('h2'); h.textContent='You were tapped out!'; box.appendChild(h);
+        const p = document.createElement('p'); p.textContent = (n.killer ? (n.killer + ' tapped you out.') : 'You were tapped out.'); box.appendChild(p);
+        const actions = document.createElement('div'); actions.style.display='flex'; actions.style.gap='8px'; actions.style.justifyContent='center'; actions.style.marginTop='12px';
+        const yes = document.createElement('button'); yes.textContent='Yes — I was tapped'; yes.style.padding='8px 12px'; yes.style.fontWeight='600';
+        const no = document.createElement('button'); no.textContent='No — I deny it'; no.style.padding='8px 12px';
+        actions.appendChild(yes); actions.appendChild(no); box.appendChild(actions);
+        overlay.appendChild(box); document.body.appendChild(overlay);
+        yes.addEventListener('click', async ()=>{ await respond(n.id, 'yes'); closeModal(); });
+        no.addEventListener('click', async ()=>{ await respond(n.id, 'no'); closeModal(); });
+        function closeModal(){ try{ document.body.removeChild(overlay); } catch(e){} }
+      }
+      async function respond(id, response){ try { await fetch('/notifications/respond', { method:'POST', headers:{'Content-Type':'application/json'}, credentials:'same-origin', body: JSON.stringify({ id, response }) }); } catch(e){} }
+      setInterval(pollNotifications, 3000);
+    })();
+  </script>
 </body>
 </html>
