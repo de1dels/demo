@@ -94,6 +94,8 @@
       }
     }
     init();
+    // refresh status every 3 seconds so alive/kills reflect server CSV/session changes quickly
+    setInterval(() => { try { init(); } catch (e) {} }, 3000);
   </script>
   <script>
     // Notifications polling modal (show only for logged-in target)

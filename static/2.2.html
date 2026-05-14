@@ -1,3 +1,4 @@
+
 <!doctype html>
 <html lang="en">
   <head>
@@ -181,18 +182,370 @@
       // run on load
       loadMe();
 
+      // load accounts.csv into a map { email: alive }
+      async function loadAccountsMap(){
+        try {
+          // avoid cached copy so changes to accounts.csv reflect quickly
+          const r = await fetch('/accounts.csv', { cache: 'no-store' });
+          if (!r.ok) return window._accountsMap || {};
+          const txt = await r.text();
+          const map = {};
+          txt.split(/\r?\n/).forEach(line => {
+            if (!line || !line.trim()) return;
+            const parts = line.split(',');
+            // expected format: last,first,email,color,alive,kills,hash
+            if (parts.length < 5) return;
+            const email = (parts[2] || '').trim();
+            const alive = (parts[4] || '').trim();
+            if (email) {
+              map[email] = alive;
+              map[email.toLowerCase()] = alive;
+            }
+          });
+          window._accountsMap = map;
+          return map;
+        } catch (e) {
+          return window._accountsMap || {};
+        }
+      }
+
       async function loadSavedGroups(){
         try {
           const res = await fetch('/groups/list?shuffle=false');
           if (!res.ok) throw new Error('no groups');
-          const groups = await res.json();
+          let groups = await res.json();
+          try {
+            const acctMap = await loadAccountsMap();
+            // merge alive flags into students by email
+            (groups || []).forEach(g => {
+              (g.students || []).forEach(s => {
+                if (s && s.email) {
+                  const key = String(s.email).trim();
+                  const a = acctMap[key] || acctMap[key.toLowerCase()];
+                  if (typeof a !== 'undefined' && a !== null) {
+                    // store boolean or string "true"/"false"
+                    if (String(a).toLowerCase() === 'false') s.alive = false;
+                    else if (String(a).toLowerCase() === 'true') s.alive = true;
+                    else s.alive = a;
+                  }
+                }
+              });
+            });
+            // determine current user's group so UI can hide kill button for teammates
+            try {
+              window._myGroup = null;
+              const myAcct = (window._myAccount || null);
+              if (myAcct) {
+                for (const g of (groups || [])) {
+                  for (const s of (g.students || [])) {
+                    if (s && s.email && String(s.email).toLowerCase() === String(myAcct).toLowerCase()) {
+                      window._myGroup = String(g.name || g.id);
+                      break;
+                    }
+                  }
+                  if (window._myGroup) break;
+                }
+              }
+            } catch (e) { /* ignore */ }
+          } catch (e) {
+            // ignore account merge errors
+          }
           renderGroups(groups);
           return;
         } catch (err) {
           console.warn('Could not load /groups/list, falling back to 1.6.html', err);
         }
 
-    }
+        // fallback: try to fetch the saved static HTML and embed it
+        try {
+          const r = await fetch('/1.6.html');
+          if (r.ok) {
+            const html = await r.text();
+            const container = document.getElementById('groups');
+            container.innerHTML = html;
+            return;
+          }
+        } catch (e) {
+          console.error('fallback failed', e);
+        }
+
+        document.getElementById('groups').textContent = 'No saved groups available.';
+      }
+
+      function formatStudentLine(s){
+        if (!s) return '';
+        if (typeof s === 'string') return s;
+          const last = s.lastName || s.last || '';
+          const first = s.firstName || s.first || '';
+          const alive = (typeof s.alive !== 'undefined') ? s.alive : '';
+          const kills = (typeof s.kills !== 'undefined') ? s.kills : '';
+          const name = (last && first) ? (last + ', ' + first) : (last || first || (s.display || ''));
+          // Tooltip: put the student's name on the first line, then alive/kills below
+          const tooltip = name + '\n' + 'Alive: ' + alive + '\n' + 'Kills: ' + kills;
+          return { text: name, title: tooltip };
+      }
+
+      function renderGroups(groups){
+        const container = document.getElementById('groups');
+        container.innerHTML = '';
+        for (let i=0;i<groups.length;i++){
+          const g = groups[i];
+          const div = document.createElement('div');
+          div.className = 'group';
+          const h = document.createElement('h3');
+          h.style.color = g.color || 'inherit';
+          h.textContent = g.name || ('Group ' + (g.id || (i+1)));
+          div.appendChild(h);
+          const list = document.createElement('div');
+          (g.students || []).forEach(s => {
+            const p = document.createElement('div');
+            p.className = 'student';
+            const info = formatStudentLine(s);
+            // render spoon image using group's color
+            const rawColor = g.color || 'default';
+            const colorKey = String(rawColor).replace(/[^a-z0-9_-]/gi, '_').toLowerCase() || 'default';
+            const img = document.createElement('img');
+            img.src = '/img/spoon_' + colorKey + '.png';
+            img.alt = info.text || 'student';
+            // if student is explicitly marked out/alive=false, make the spoon semi-transparent (70% opaque)
+            try {
+              const aliveFlag = (typeof s.alive !== 'undefined') ? s.alive : null;
+              if (aliveFlag === false || String(aliveFlag).toLowerCase() === 'false') {
+                img.style.opacity = '0.7';
+              } else {
+                // ensure fully opaque when alive
+                img.style.opacity = '';
+              }
+            } catch (e) {}
+            p.appendChild(img);
+            // keep the name accessible in alt/title but not shown inline
+            if (info.title) p.setAttribute('data-tooltip', info.title);
+            // store the group so client can detect same-team
+            try { p.setAttribute('data-group', String(g.name || g.id)); } catch (e) {}
+            // store the student's account/email so the kill button can target it
+            if (s.email) p.setAttribute('data-account', s.email);
+            list.appendChild(p);
+          });
+          div.appendChild(list);
+          container.appendChild(div);
+        }
+      }
+
+      loadSavedGroups();
+      // whenever we re-render groups, if a tooltip is showing for a specific account, refresh its content
+      (function(){
+        const origRender = renderGroups;
+        renderGroups = function(groups){
+          origRender(groups);
+          try {
+            const popup = window._tooltipPopup || null;
+            const acct = window._lastTooltipAccount || null;
+            if (popup && acct) {
+              // find the student element for this account and refresh the popup content
+              const el = document.querySelector('[data-account="' + String(acct).replace(/"/g,'\\"') + '"]');
+              if (el) {
+                const tip = el.getAttribute('data-tooltip') || el.title || '';
+                // position at the popup's current coords and force update
+                const rect = popup.getBoundingClientRect();
+                showPopup(tip, rect.left, rect.top, true);
+              }
+            }
+          } catch (e) { /* ignore popup refresh errors */ }
+        };
+      })();
+
+      // wire reload and auto-refresh controls so this page stays in sync with /groups/list (same as 1.6)
+      (function(){
+        const reloadBtn = document.getElementById('reloadBtn');
+        const autoChk = document.getElementById('autoRefreshChk');
+        const status = document.getElementById('status');
+        let intervalId = null;
+
+        function setStatus(text){ if (status) status.textContent = text; }
+
+        reloadBtn.addEventListener('click', function(){ setStatus('Loading...'); loadSavedGroups().then(()=> setStatus('Last updated: ' + new Date().toLocaleTimeString())).catch(()=> setStatus('Failed to load')); });
+
+        autoChk.addEventListener('change', function(){
+          if (intervalId) { clearInterval(intervalId); intervalId = null; }
+          if (autoChk.checked) {
+            // poll every 3 seconds (keep groups and session state fresh)
+            intervalId = setInterval(() => { loadSavedGroups(); loadMe(); }, 3000);
+            setStatus('Auto-refresh on');
+          } else {
+            setStatus('Auto-refresh off');
+          }
+        });
+
+        // enable auto-refresh by default so other players' status (alive) updates constantly
+        try { autoChk.checked = true; autoChk.dispatchEvent(new Event('change')); } catch (e) { /* ignore if DOM not ready */ }
+      })();
+
+      // tooltip popup logic
+      (function(){
+        let popup = null;
+        function ensurePopup(){
+          if (popup) return popup;
+          popup = document.createElement('div');
+          popup.className = 'tooltip-popup';
+          popup.style.display = 'none';
+          // state
+          popup._ignoreHide = false;
+          popup._frozen = false; // when true, popup will not follow cursor
+          popup._lastLeft = 0; popup._lastTop = 0;
+          document.body.appendChild(popup);
+          // keep popup visible while hovered so the user can click the kill button
+          popup.addEventListener('mouseenter', function(){ popup._ignoreHide = true; });
+          popup.addEventListener('mouseleave', function(){ popup._ignoreHide = false; if (!popup._frozen) hidePopup(); });
+          return popup;
+        }
+
+        // allow forcing an update to the popup even when frozen (forceUpdate=true)
+        function showPopup(text, x, y, forceUpdate){
+          const p = ensurePopup();
+          // if frozen, do not change content or position when moving over other images unless forced
+          if (p._frozen && !forceUpdate) return;
+          // build content: first the text, then a kill button
+          p.innerHTML = '';
+          const lines = String(text).split('\n');
+          for (const line of lines) {
+            const el = document.createElement('div'); el.textContent = line; p.appendChild(el);
+          }
+          // only add a kill button if the hovered account is not the logged-in user
+          try { 
+            const hoveredAccount = (window._lastTooltipAccount || null);
+            const mine = window._myAccount || null;
+            const hoveredGroup = window._lastTooltipGroup || null;
+            const myGroup = window._myGroup || null;
+            const sameTeam = (hoveredGroup && myGroup && String(hoveredGroup) === String(myGroup));
+            if (!(hoveredAccount && mine && String(hoveredAccount).toLowerCase() === String(mine).toLowerCase()) && !sameTeam) {
+              const btn = document.createElement('button');
+              btn.className = 'tooltip-kill';
+              btn.type = 'button';
+              btn.textContent = 'kill!';
+              btn.addEventListener('click', function(ev){
+                ev.stopPropagation();
+                // show confirmation modal asking if user tapped this student out
+                const account = (window._lastTooltipAccount || null);
+                const nameLine = (p && p.firstChild) ? String(p.firstChild.textContent || '') : '';
+                showConfirm(nameLine, account, async function doKill(){
+                  try {
+                    if (account) {
+                      await fetch('/kill', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ account }) });
+                    }
+                  } catch (e) { /* ignore network errors for now */ }
+                  // close popup after kill
+                  if (p && p.parentNode) p.parentNode.removeChild(p);
+                  popup = null;
+                });
+              });
+              p.appendChild(btn);
+            }
+          } catch (e) {
+            // if any error, be conservative and don't add the kill button
+          }
+          p.style.display = 'block';
+          // position slightly below/right of cursor, but keep on-screen
+          const pad = 12;
+          const rect = p.getBoundingClientRect();
+          let left = x + pad;
+          let top = y + pad;
+          if (left + rect.width > window.innerWidth) left = window.innerWidth - rect.width - pad;
+          if (top + rect.height > window.innerHeight) top = window.innerHeight - rect.height - pad;
+          // if frozen, preserve last position; otherwise update last position
+          if (p._frozen) {
+            left = p._lastLeft || left;
+            top = p._lastTop || top;
+          } else {
+            p._lastLeft = left; p._lastTop = top;
+          }
+          p.style.left = left + 'px';
+          p.style.top = top + 'px';
+          // expose popup globally for refresh from other functions
+          try { window._tooltipPopup = p; } catch (e) {}
+        }
+
+        // Confirm modal helper
+        function showConfirm(nameLine, account, onYes){
+          // build overlay
+          const overlay = document.createElement('div'); overlay.className = 'confirm-overlay';
+          const box = document.createElement('div'); box.className = 'confirm-box';
+          const heading = document.createElement('h2');
+          // extract display name (first child contains name or similar)
+          const displayName = (nameLine && nameLine.split('\n')[0]) ? nameLine.split('\n')[0].replace(/,/g, ' ') : (account || 'this player');
+          heading.textContent = 'Did you tap ' + displayName + ' out?';
+          box.appendChild(heading);
+          const actions = document.createElement('div'); actions.className = 'confirm-actions';
+          const yes = document.createElement('button'); yes.className = 'primary'; yes.textContent = 'Yes';
+          const no = document.createElement('button'); no.textContent = 'No';
+          actions.appendChild(yes); actions.appendChild(no); box.appendChild(actions); overlay.appendChild(box);
+          document.body.appendChild(overlay);
+
+          function cleanup(){ try { if (overlay && overlay.parentNode) overlay.parentNode.removeChild(overlay); } catch(e){} }
+          yes.addEventListener('click', async function(){ cleanup(); if (typeof onYes === 'function') await onYes(); });
+          no.addEventListener('click', function(){ cleanup(); });
+        }
+
+        function hidePopup(){
+          if (!popup) return;
+          // don't hide while popup is hovered or explicitly frozen
+          if (popup._ignoreHide) return;
+          if (popup._frozen) return;
+          popup.style.display = 'none';
+        }
+
+        function attachHandlers(root){
+          root.querySelectorAll('.student').forEach(el => {
+            const tip = el.getAttribute('data-tooltip') || el.title;
+            if (!tip) return;
+            // remove native title to prevent default tooltip
+            el.removeAttribute('title');
+            el.addEventListener('mouseenter', function(ev){
+              // record account email on window so the kill button knows which account to act on
+                // prefer an explicit data-account attribute if present
+                const acct = el.getAttribute('data-account') || null;
+                window._lastTooltipAccount = acct;
+                // record the hovered group for same-team checks
+                try { window._lastTooltipGroup = el.getAttribute('data-group') || null; } catch (e) { window._lastTooltipGroup = null; }
+                showPopup(tip, ev.clientX, ev.clientY);
+            });
+            el.addEventListener('mousemove', function(ev){
+              showPopup(tip, ev.clientX, ev.clientY);
+            });
+            el.addEventListener('mouseleave', function(){ if (!popup || !popup._frozen) hidePopup(); });
+            el.addEventListener('click', function(ev){
+              ev.stopPropagation();
+              // freeze the popup at its current position so it no longer follows the cursor
+              const p = ensurePopup();
+              try {
+                const rect = p.getBoundingClientRect();
+                p._lastLeft = rect.left; p._lastTop = rect.top;
+                p._frozen = true;
+              } catch (e) { p._frozen = true; }
+            });
+            // also hide on scroll/resize
+          });
+        }
+
+        // attach after initial load and whenever groups container changes
+        const container = document.getElementById('groups');
+        const mo = new MutationObserver(function(){ attachHandlers(container); });
+        mo.observe(container, { childList: true, subtree: true });
+        // initial attach
+        attachHandlers(container);
+        window.addEventListener('scroll', hidePopup, true);
+        window.addEventListener('resize', hidePopup);
+        // clicking anywhere outside the popup should unfreeze it and allow the popup to move again
+        document.addEventListener('click', function(ev){
+          if (!popup) return;
+          if (popup.contains(ev.target)) return; // clicks inside popup do nothing
+          // unfreeze so future hovers move the popup again
+          popup._frozen = false;
+          popup._ignoreHide = false;
+          // hide now so next hover will show a moving popup at the cursor
+          hidePopup();
+          window._lastTooltipAccount = null;
+        });
+      })();
     </script>
   </body>
 </html>

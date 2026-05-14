@@ -19,6 +19,12 @@ import org.springframework.web.bind.annotation.GetMapping;
 @RestController
 public class NotificationsController {
 
+    private final GroupsController1_3 groupsController;
+
+    public NotificationsController(GroupsController1_3 groupsController) {
+        this.groupsController = groupsController;
+    }
+
     private static final Path NOTIF_PATH = Path.of("data", "notifications.txt");
     private static final Object LOCK = new Object();
 
@@ -34,6 +40,24 @@ public class NotificationsController {
         String killer = String.valueOf(killerObj);
         String target = body.getOrDefault("account", "").toString();
         if (target.isBlank()) return ResponseEntity.badRequest().body(Map.of("ok", false, "message", "target account required"));
+
+        // prevent kills of users in same group/team
+        try {
+            List<com.spoon.demo.model.Group> groups = groupsController.listGroups(false);
+            String killerGroup = null;
+            String targetGroup = null;
+            for (com.spoon.demo.model.Group g : groups) {
+                if (g.getStudents() == null) continue;
+                for (com.spoon.demo.model.Student s : g.getStudents()) {
+                    if (s == null) continue;
+                    if (s.getEmail() != null && s.getEmail().equalsIgnoreCase(killer)) killerGroup = g.getName();
+                    if (s.getEmail() != null && s.getEmail().equalsIgnoreCase(target)) targetGroup = g.getName();
+                }
+            }
+            if (killerGroup != null && killerGroup.equals(targetGroup)) {
+                return ResponseEntity.status(403).body(Map.of("ok", false, "message", "cannot tap out members of your own team"));
+            }
+        } catch (Exception ignored) {}
 
         String id = UUID.randomUUID().toString();
         long ts = Instant.now().toEpochMilli();
